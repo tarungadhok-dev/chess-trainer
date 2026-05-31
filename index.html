@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chess Trainer — Learn Chess by Playing</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app"></div>
+
+  <!-- Load order matters: engine -> ai -> curriculum -> config/gemini -> app -->
+  <script src="engine.js"></script>
+  <script src="ai.js"></script>
+  <script src="curriculum.js"></script>
+  <script src="config.js"></script>
+  <!-- Local-only key for development; absent (404, harmless) on the deployed site,
+       where the /api/gemini serverless proxy supplies the key instead. -->
+  <script src="config.local.js"></script>
+  <script src="gemini.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

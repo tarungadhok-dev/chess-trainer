@@ -1,0 +1,14 @@
+# Secrets — never commit these
+.env
+config.local.js
+
+# Local reference docs
+.context.txt
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+.vercel
+
+# Claude Code local tooling
+.claude/
