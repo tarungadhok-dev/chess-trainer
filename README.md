@@ -48,14 +48,29 @@ in your browser's localStorage). **Do not publish the app with the key embedded*
 Each level — **Beginner**, **Intermediate**, **Expert** — is a track of lessons.
 Every lesson has three parts:
 
-1. **Learn** — a short, illustrated tutorial on one key idea.
-2. **Drill** — a mini-game whose pieces are arranged to *force* you to use the idea
-   you just learned, played against a bot. A live objective tracker tells you the goal.
-3. **Play** — after the lessons, a **Final Game** vs the level's bot, followed by a
-   performance **report** (accuracy %, move-quality breakdown, and coach's notes).
+1. **Learn** — a short, illustrated tutorial on one key idea. The tutorial never
+   spoils the puzzle answers.
+2. **Drill** — a *set* of engine-verified puzzles (shown as "Puzzle X of N") whose
+   pieces are arranged to *force* the idea you just learned, played against a bot.
+   The objective states the **goal, not the move** — you solve it yourself. A live
+   objective tracker shows your progress.
+3. **Play** — after the lessons, a **Final Game** against a bot whose strength you
+   choose (**8 levels**, ~400–1800 Elo), followed by a performance **report**
+   (accuracy %, move-quality breakdown, and AI coach's notes).
 
-A **💡 Hint** button is available at all times — scripted hints in the drills and a
-chess-engine suggestion in the full games. **↺ Reset** restarts any drill.
+Extras:
+- **💡 Hint** — progressive, opt-in. Early hints nudge; only the final "Reveal" hint
+  names the move, so the answer is never forced on you.
+- **🧠 AI Coach** — chat about any position, get a personalized end-of-game report.
+- **♜ Model Games** — replay annotated grandmaster classics (Morphy's Opera Game,
+  the Immortal & Evergreen games, and a Scholar's-Mate trap) move by move, with an
+  AI button that extracts the key ideas and opening lessons.
+
+### Bot strength (the engine)
+
+The built-in engine uses minimax with alpha-beta pruning, **quiescence search**
+(so it doesn't blunder mid-trade), and iterative deepening. Eight selectable levels
+scale search depth, time, and how often a weaker bot plays a sub-optimal move.
 
 ## The curriculum
 
