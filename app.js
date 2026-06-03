@@ -37,8 +37,18 @@
     moveList: [],
     isFinalGame: false,
     analysis: null,         // precomputed best-move analysis for the player turn
-    feedback: { moves: [], totalLoss: 0, count: 0, worst: null }
+    feedback: { moves: [], totalLoss: 0, count: 0, worst: null },
+    puzzleIndex: 0,         // which puzzle within the current lesson
+    finalLevel: 4,         // bot strength (1-8) for the final game
+    coachChat: []
   };
+
+  // A lesson may carry a `puzzles` array (new) or a single `miniGame` (legacy).
+  function lessonPuzzles(lesson) {
+    if (lesson.puzzles && lesson.puzzles.length) return lesson.puzzles;
+    if (lesson.miniGame) return [lesson.miniGame];
+    return [];
+  }
 
   var STORAGE_KEY = 'chessTrainerProgress_v1';
 
@@ -83,6 +93,8 @@
     if (state.screen === 'lessons') return renderLessonList();
     if (state.screen === 'lesson') return renderLesson();
     if (state.screen === 'report') return renderReport();
+    if (state.screen === 'models') return renderModelGames();
+    if (state.screen === 'gameplayer') return renderGamePlayer();
   }
 
   function el(tag, attrs, children) {
@@ -125,18 +137,29 @@
       cards.appendChild(card);
     });
 
+    // Model Games entry
+    var modelsCard = el('div', { class: 'models-banner', onclick: function () { state.screen = 'models'; render(); } }, [
+      el('div', { class: 'models-icon', text: '♜' }),
+      el('div', { class: 'models-text' }, [
+        el('h3', { text: 'Study Model Games' }),
+        el('p', { text: 'Replay annotated grandmaster classics move by move — and let the AI coach pull out the key ideas and opening lessons.' })
+      ]),
+      el('div', { class: 'models-go', text: 'Open →' })
+    ]);
+
     var how = el('div', { class: 'how-it-works' }, [
       el('h3', { text: 'How it works' }),
       el('ol', {}, [
         el('li', { html: '<b>Learn</b> — read a short, illustrated tutorial on a key idea.' }),
-        el('li', { html: '<b>Drill</b> — play a mini-game where the pieces are set up to <i>force</i> you to use what you just learned, against a bot.' }),
-        el('li', { html: '<b>Play</b> — finish each level with a full game and get a performance report, including notes from an <b>AI coach</b>.' }),
-        el('li', { html: '<b>Stuck?</b> Use the <b>Hint</b> button, or chat with the <b>🧠 AI Coach</b> any time.' })
+        el('li', { html: '<b>Drill</b> — solve a set of puzzles set up to <i>force</i> you to use what you learned, against a bot. The answer is never shown — solve it yourself (hints are there if you\'re stuck).' }),
+        el('li', { html: '<b>Play</b> — finish each level with a full game against an adjustable bot (8 strength levels), and get a performance report with notes from an <b>AI coach</b>.' }),
+        el('li', { html: '<b>Study</b> — replay annotated <b>model games</b> from the masters and extract ideas with the AI.' })
       ])
     ]);
 
     app.appendChild(header);
     app.appendChild(cards);
+    app.appendChild(modelsCard);
     app.appendChild(how);
   }
 
@@ -194,6 +217,7 @@
   function startLesson(levelKey, index) {
     state.levelKey = levelKey;
     state.lessonIndex = index;
+    state.puzzleIndex = 0;
     state.phase = 'tutorial';
     state.tutorialStep = 0;
     state.screen = 'lesson';
@@ -255,23 +279,30 @@
     return 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
   }
 
-  /* ---------------- Mini-game setup ---------------- */
+  /* ---------------- Puzzle setup ---------------- */
+  function currentPuzzle() {
+    var puzzles = lessonPuzzles(currentLesson());
+    return puzzles[state.puzzleIndex] || puzzles[0];
+  }
+
   function beginMiniGame() {
     var lesson = currentLesson();
-    var mg = lesson.miniGame;
+    var pz = currentPuzzle();
     state.phase = 'mini';
     state.isFinalGame = false;
-    setupGame(mg.fen, mg.playerColor, mg.botLevel, mg.goal, mg.hints);
+    setupGame(pz.fen, pz.playerColor || 'w', pz.botLevel || lesson.botLevel || CURRICULUM[state.levelKey].botLevel, pz.goal, pz.hints);
     render();
   }
 
-  function startFinalGame(levelKey) {
+  function startFinalGame(levelKey, level) {
     state.levelKey = levelKey;
     var fg = CURRICULUM[levelKey].finalGame;
+    // Explicit pick (from the selector) wins; otherwise use this track's default.
+    state.finalLevel = level || fg.defaultLevel || 4;
     state.screen = 'lesson';
     state.phase = 'final';
     state.isFinalGame = true;
-    setupGame('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', fg.playerColor, fg.botLevel, null, null);
+    setupGame('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', fg.playerColor, state.finalLevel, null, null);
     render();
   }
 
@@ -322,15 +353,22 @@
     panel.appendChild(el('button', { class: 'btn ghost back', text: '← ' + lvl.name + ' track', onclick: function () { confirmLeave(); } }));
 
     if (state.isFinalGame) {
-      panel.appendChild(el('div', { class: 'lesson-chip', text: 'Final Game · vs ' + lvl.name + ' bot' }));
+      panel.appendChild(el('div', { class: 'lesson-chip', text: 'Full Game · ' + lvl.name + ' track' }));
       panel.appendChild(el('h2', { text: 'Full Game' }));
+      panel.appendChild(buildLevelSelector());
       panel.appendChild(el('div', { class: 'objective-box' }, [
         el('p', { text: lvl.finalGame.objective })
       ]));
     } else {
+      var puzzles = lessonPuzzles(lesson);
       panel.appendChild(el('div', { class: 'lesson-chip', text: 'Challenge · ' + lesson.title }));
-      panel.appendChild(el('h2', { text: 'Your Mission' }));
-      panel.appendChild(el('div', { class: 'objective-box' }, [el('p', { text: lesson.miniGame.objective })]));
+      panel.appendChild(el('div', { class: 'puzzle-counter' }, [
+        el('h2', { text: 'Puzzle ' + (state.puzzleIndex + 1) + (puzzles.length > 1 ? ' of ' + puzzles.length : '') }),
+        puzzles.length > 1 ? el('div', { class: 'puzzle-dots' }, puzzles.map(function (p, i) {
+          return el('span', { class: 'pdot' + (i === state.puzzleIndex ? ' cur' : '') + (i < state.puzzleIndex ? ' done' : '') });
+        })) : null
+      ]));
+      panel.appendChild(el('div', { class: 'objective-box' }, [el('p', { text: currentPuzzle().objective })]));
       panel.appendChild(buildObjectiveTracker());
     }
 
@@ -458,6 +496,24 @@
     } else if (goal.type === 'promote') {
       box.appendChild(el('div', { class: 'tracker-title', text: 'Goal: promote a pawn to a queen' }));
     }
+    return box;
+  }
+
+  /* ---------------- AI strength selector (final game) ---------------- */
+  function buildLevelSelector() {
+    var box = el('div', { class: 'level-selector' });
+    box.appendChild(el('span', { class: 'lvl-label', text: 'Bot strength' }));
+    var sel = el('select', {
+      class: 'lvl-select',
+      onchange: function (e) { startFinalGame(state.levelKey, parseInt(e.target.value, 10)); }
+    });
+    ChessAI.LEVEL_META.forEach(function (m) {
+      var opt = el('option', { value: String(m.level), text: m.name + ' — ' + m.blurb + ' (' + m.elo + ')' });
+      if (m.level === state.finalLevel) opt.setAttribute('selected', 'selected');
+      sel.appendChild(opt);
+    });
+    box.appendChild(sel);
+    box.appendChild(el('div', { class: 'lvl-hint', text: 'Changing strength restarts the game.' }));
     return box;
   }
 
@@ -648,19 +704,41 @@
   /* ---------------- Mini-game outcomes ---------------- */
   function lessonSuccess() {
     state.finished = true;
-    markComplete(state.levelKey, currentLesson().id);
     var lvl = CURRICULUM[state.levelKey];
+    var puzzles = lessonPuzzles(currentLesson());
+    var morePuzzles = state.puzzleIndex < puzzles.length - 1;
+    var actions;
+
+    if (morePuzzles) {
+      // Solved one puzzle of several — move to the next.
+      state._statusText = 'Solved! (' + (state.puzzleIndex + 1) + '/' + puzzles.length + ')';
+      actions = [
+        { label: 'Next Puzzle →', primary: true, fn: function () { dismissResult(); state.puzzleIndex++; beginMiniGame(); } },
+        { label: 'Replay this one', fn: function () { dismissResult(); resetGame(); } },
+        { label: 'Back to lessons', fn: function () { dismissResult(); state.screen = 'lessons'; render(); } }
+      ];
+      state._result = {
+        type: 'success',
+        title: '✅ Solved!',
+        body: 'Puzzle ' + (state.puzzleIndex + 1) + ' of ' + puzzles.length + ' down. ' + encourage(),
+        actions: actions
+      };
+      return;
+    }
+
+    // Last puzzle of the lesson — mark the whole lesson complete.
+    markComplete(state.levelKey, currentLesson().id);
     var hasNext = state.lessonIndex < lvl.lessons.length - 1;
-    state._statusText = 'Challenge complete!';
+    state._statusText = 'Lesson complete!';
     state._result = {
       type: 'success',
-      title: '✅ Well done!',
-      body: 'You successfully applied <b>' + currentLesson().title + '</b>. ' + encourage(),
+      title: '🎉 Lesson complete!',
+      body: 'You finished every puzzle in <b>' + currentLesson().title + '</b>. ' + encourage(),
       actions: [
         hasNext
           ? { label: 'Next Lesson →', primary: true, fn: function () { dismissResult(); startLesson(state.levelKey, state.lessonIndex + 1); } }
           : { label: 'Play the Final Game →', primary: true, fn: function () { dismissResult(); startFinalGame(state.levelKey); } },
-        { label: 'Replay', fn: function () { dismissResult(); resetGame(); } },
+        { label: 'Replay lesson', fn: function () { dismissResult(); state.puzzleIndex = 0; beginMiniGame(); } },
         { label: 'Back to lessons', fn: function () { dismissResult(); state.screen = 'lessons'; render(); } }
       ]
     };
@@ -889,6 +967,186 @@
     return notes.map(function (n) { return '<p>' + n + '</p>'; }).join('');
   }
 
+  /* ======================= Model games (replayer) ======================= */
+  function applySan(g, san) {
+    var clean = san.replace(/[+#]$/, '');
+    var legal = g.moves({ verbose: true });
+    for (var i = 0; i < legal.length; i++) {
+      if (g.toSan(legal[i]._raw).replace(/[+#]$/, '') === clean) {
+        return g.move({ from: legal[i].from, to: legal[i].to, promotion: legal[i]._raw.promotion ? legal[i]._raw.promotion.toLowerCase() : null });
+      }
+    }
+    return null;
+  }
+
+  function renderModelGames() {
+    clear();
+    app.appendChild(el('header', { class: 'site-header compact' }, [
+      el('button', { class: 'btn ghost back', text: '← Home', onclick: function () { state.screen = 'home'; render(); } }),
+      el('h1', { text: 'Model Games' }),
+      el('p', { class: 'subtitle', text: 'Replay famous master games move by move and learn the ideas behind them.' })
+    ]));
+    var list = el('div', { class: 'lesson-list' });
+    MODEL_GAMES.forEach(function (game) {
+      list.appendChild(el('div', { class: 'lesson-row', onclick: function () { openModelGame(game.id); } }, [
+        el('div', { class: 'lesson-num', text: '♟' }),
+        el('div', { class: 'lesson-info' }, [
+          el('h3', { text: game.white + ' vs ' + game.black }),
+          el('p', { text: game.event + ' · ' + game.theme })
+        ]),
+        el('div', { class: 'lesson-go', text: 'Study →' })
+      ]));
+    });
+    app.appendChild(list);
+  }
+
+  function openModelGame(id) {
+    var game = MODEL_GAMES.filter(function (g) { return g.id === id; })[0];
+    if (!game) return;
+    var positions = [{ fen: new Chess().fen(), last: null, san: null }];
+    var g = new Chess();
+    for (var i = 0; i < game.moves.length; i++) {
+      var mv = applySan(g, game.moves[i]);
+      positions.push({ fen: g.fen(), last: mv ? { from: mv.from, to: mv.to } : null, san: game.moves[i] });
+    }
+    state.replay = { game: game, positions: positions, ply: 0, timer: null, ideasData: null };
+    state.screen = 'gameplayer';
+    render();
+  }
+
+  function stopAuto() { var rp = state.replay; if (rp && rp.timer) { clearInterval(rp.timer); rp.timer = null; } }
+  function toggleAuto() {
+    var rp = state.replay;
+    if (rp.timer) { stopAuto(); return render(); }
+    rp.timer = setInterval(function () {
+      if (rp.ply >= rp.positions.length - 1) { stopAuto(); return render(); }
+      rp.ply++; render();
+    }, 1100);
+    render();
+  }
+
+  function plyLabel(ply) { // ply is 1-based half-move
+    var moveNo = Math.ceil(ply / 2);
+    return moveNo + (ply % 2 === 1 ? '.' : '...');
+  }
+
+  function renderGamePlayer() {
+    clear();
+    var rp = state.replay, game = rp.game;
+    var pos = rp.positions[rp.ply];
+    var demo = new Chess(pos.fen);
+    state.lastMove = pos.last; state.selected = null; state._hintSquares = null;
+
+    var layout = el('div', { class: 'lesson-layout' });
+
+    var boardCol = el('div', { class: 'board-col' });
+    boardCol.appendChild(buildBoard(demo, { interactive: false, orientation: 'w' }));
+    var ctr = el('div', { class: 'replay-controls' });
+    ctr.appendChild(el('button', { class: 'btn ghost', text: '⏮', onclick: function () { stopAuto(); rp.ply = 0; render(); } }));
+    ctr.appendChild(el('button', { class: 'btn ghost', text: '◀', onclick: function () { stopAuto(); if (rp.ply > 0) rp.ply--; render(); } }));
+    ctr.appendChild(el('button', { class: 'btn primary', text: rp.timer ? '⏸ Pause' : '▶ Play', onclick: toggleAuto }));
+    ctr.appendChild(el('button', { class: 'btn ghost', text: '▶', onclick: function () { stopAuto(); if (rp.ply < rp.positions.length - 1) rp.ply++; render(); } }));
+    ctr.appendChild(el('button', { class: 'btn ghost', text: '⏭', onclick: function () { stopAuto(); rp.ply = rp.positions.length - 1; render(); } }));
+    boardCol.appendChild(ctr);
+    layout.appendChild(boardCol);
+
+    var panel = el('div', { class: 'panel-col' });
+    panel.appendChild(el('button', { class: 'btn ghost back', text: '← Model games', onclick: function () { stopAuto(); state.screen = 'models'; render(); } }));
+    panel.appendChild(el('h2', { text: game.white + ' vs ' + game.black }));
+    panel.appendChild(el('div', { class: 'lesson-chip', text: game.event + ' · ' + game.result }));
+    panel.appendChild(el('div', { class: 'objective-box' }, [el('p', { text: game.summary })]));
+
+    // Annotation for the current move.
+    var note = rp.ply > 0 ? (game.notes && game.notes[rp.ply - 1]) : null;
+    var noteBox = el('div', { class: 'annotation' });
+    if (rp.ply === 0) {
+      noteBox.classList.add('muted');
+      noteBox.textContent = 'Starting position. Step with ▶ or press Play to watch the game.';
+    } else {
+      noteBox.appendChild(el('span', { class: 'anno-move', text: plyLabel(rp.ply) + ' ' + pos.san }));
+      if (note) noteBox.appendChild(el('span', { class: 'anno-text', text: ' — ' + note }));
+    }
+    panel.appendChild(noteBox);
+
+    var aiRow = el('div', { class: 'controls' });
+    aiRow.appendChild(el('button', { class: 'btn coach', text: '🧠 Explain the ideas', onclick: explainModelGame }));
+    panel.appendChild(aiRow);
+    var aiBox = el('div', { id: 'model-ai', class: 'ai-body' });
+    if (rp.ideasData) renderGameIdeas(aiBox, rp.ideasData);
+    panel.appendChild(aiBox);
+
+    panel.appendChild(buildReplayMoveList());
+    layout.appendChild(panel);
+    app.appendChild(layout);
+  }
+
+  function buildReplayMoveList() {
+    var rp = state.replay;
+    var box = el('div', { class: 'movelist' });
+    box.appendChild(el('div', { class: 'movelist-title', text: 'Moves — click to jump' }));
+    var inner = el('div', { class: 'movelist-inner' });
+    var moves = rp.game.moves;
+    for (var i = 0; i < moves.length; i += 2) {
+      var row = el('div', { class: 'mv-row' }, [el('span', { class: 'mv-num', text: (i / 2 + 1) + '.' })]);
+      [i, i + 1].forEach(function (idx) {
+        if (idx >= moves.length) { row.appendChild(el('span', { class: 'mv' })); return; }
+        var ply = idx + 1;
+        row.appendChild(el('span', {
+          class: 'mv clickable' + (rp.ply === ply ? ' cur' : ''),
+          text: moves[idx],
+          onclick: function () { stopAuto(); state.replay.ply = ply; render(); }
+        }));
+      });
+      inner.appendChild(row);
+    }
+    box.appendChild(inner);
+    setTimeout(function () { var cur = inner.querySelector('.mv.cur'); if (cur) cur.scrollIntoView({ block: 'nearest' }); }, 0);
+    return box;
+  }
+
+  function explainModelGame() {
+    var out = document.getElementById('model-ai');
+    if (!aiAvailable()) {
+      out.innerHTML = '';
+      out.appendChild(el('p', { class: 'ai-muted', text: 'Add a Gemini API key (or run via the local server) to get AI explanations.' }));
+      return;
+    }
+    out.innerHTML = '';
+    out.appendChild(el('div', { class: 'ai-loading' }, [el('span', { class: 'spinner' }), el('span', { text: 'Analyzing the game…' })]));
+    var game = state.replay.game;
+    var schema = {
+      type: 'object',
+      properties: {
+        overview: { type: 'string' },
+        ideas: { type: 'array', items: { type: 'string' } },
+        opening: { type: 'string' },
+        takeaway: { type: 'string' }
+      },
+      required: ['overview', 'ideas', 'opening', 'takeaway']
+    };
+    var prompt = 'Explain this famous chess game for an improving student.\n' +
+      'Game: ' + game.white + ' vs ' + game.black + ', ' + game.event + '. Theme: ' + game.theme + '.\n' +
+      'Moves (SAN): ' + game.moves.join(' ') + '\n\n' +
+      'Provide: overview (2-3 sentences on what happens and why it is instructive); ideas (3-5 concrete strategic/tactical ideas a student should take away); opening (name the opening if recognizable and the opening principle it demonstrates); takeaway (one memorable sentence).';
+    window.GeminiCoach.generateJSON(prompt, schema).then(function (r) {
+      state.replay.ideasData = r;
+      var box = document.getElementById('model-ai');
+      if (box) renderGameIdeas(box, r);
+    }).catch(function (e) {
+      var box = document.getElementById('model-ai');
+      if (box) { box.innerHTML = ''; box.appendChild(el('p', { class: 'ai-muted', text: 'AI unavailable: ' + e.message })); }
+    });
+  }
+
+  function renderGameIdeas(container, r) {
+    container.innerHTML = '';
+    container.appendChild(el('div', { class: 'ai-headline', text: '🧠 Key ideas' }));
+    container.appendChild(el('p', { class: 'ai-summary', text: r.overview || '' }));
+    container.appendChild(aiList('💡 Ideas to learn', 'good', r.ideas));
+    if (r.opening) container.appendChild(el('div', { class: 'ai-next' }, [el('b', { text: 'Opening: ' }), document.createTextNode(r.opening)]));
+    if (r.takeaway) container.appendChild(el('p', { class: 'ai-summary', html: '<i>“' + r.takeaway + '”</i>' }));
+  }
+
   /* ======================= AI Coach (Gemini) ======================= */
   function aiAvailable() { return !!(window.GeminiCoach && window.GeminiCoach.isAvailable()); }
 
@@ -967,7 +1225,7 @@
       var lesson = currentLesson();
       if (lesson) {
         lines.push('This is a training DRILL teaching "' + lesson.title + '": ' + lesson.concept);
-        lines.push('Drill objective: ' + lesson.miniGame.objective);
+        lines.push('Drill objective: ' + currentPuzzle().objective);
         lines.push('Coach toward the idea with leading questions and graded hints. Only reveal the exact winning move if the student explicitly asks or is clearly stuck.');
       }
     } else if (state.isFinalGame) {

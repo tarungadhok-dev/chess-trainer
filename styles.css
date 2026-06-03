@@ -337,6 +337,51 @@ html, body {
 .coach-text:focus { border-color: #8a5cf6; }
 .coach-input .btn { padding: 11px 18px; }
 
+/* ---------------- Puzzle counter ---------------- */
+.puzzle-counter { margin-bottom: 8px; }
+.puzzle-counter h2 { margin: 4px 0 8px; }
+.puzzle-dots { display: flex; gap: 6px; margin-bottom: 6px; }
+.pdot { width: 22px; height: 6px; border-radius: 3px; background: #2c3c50; transition: background .2s; }
+.pdot.done { background: var(--accent-2); }
+.pdot.cur { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+
+/* ---------------- Level selector ---------------- */
+.level-selector { background: var(--bg-2); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
+.lvl-label { display: block; font-size: .8rem; color: var(--ink-dim); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 7px; }
+.lvl-select {
+  width: 100%; background: var(--panel-2); color: var(--ink); border: 1px solid #3a4d63;
+  border-radius: 8px; padding: 9px 10px; font: inherit; cursor: pointer;
+}
+.lvl-select:focus { outline: none; border-color: var(--accent); }
+.lvl-hint { font-size: .76rem; color: var(--ink-dim); margin-top: 6px; }
+
+/* ---------------- Model games banner / replayer ---------------- */
+.models-banner {
+  display: flex; align-items: center; gap: 18px; margin: 0 0 22px;
+  background: linear-gradient(110deg, #241c3a, #1a2333); border: 1px solid #3a3060;
+  border-radius: var(--radius); padding: 18px 22px; cursor: pointer;
+  transition: transform .12s ease, border-color .15s ease, box-shadow .15s ease;
+}
+.models-banner:hover { transform: translateY(-3px); border-color: #8a5cf6; box-shadow: var(--shadow); }
+.models-icon { font-size: 2.6rem; color: #c9b6ff; line-height: 1; }
+.models-text { flex: 1; }
+.models-text h3 { margin: 0 0 4px; }
+.models-text p { margin: 0; color: var(--ink-dim); font-size: .92rem; }
+.models-go { color: #c9b6ff; font-weight: 700; }
+
+.replay-controls { display: flex; gap: 6px; margin-top: 14px; width: min(72vh, 520px); }
+.replay-controls .btn { flex: 1; padding: 10px 0; font-size: 1.05rem; }
+.annotation {
+  background: var(--bg-2); border-left: 3px solid var(--accent); border-radius: 8px;
+  padding: 12px 14px; margin-bottom: 14px; line-height: 1.6; min-height: 60px;
+}
+.annotation.muted { border-left-color: #3a4d63; color: var(--ink-dim); font-style: italic; }
+.anno-move { font-weight: 800; color: var(--gold); }
+.anno-text { color: #d6e2ef; }
+.mv.clickable { cursor: pointer; padding: 1px 4px; border-radius: 4px; }
+.mv.clickable:hover { background: #2a3a4d; }
+.mv.cur { background: var(--accent); color: #fff; border-radius: 4px; }
+
 /* ---------------- Responsive ---------------- */
 @media (max-width: 920px) {
   .lesson-layout { grid-template-columns: 1fr; }
