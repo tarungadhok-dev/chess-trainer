@@ -107,20 +107,51 @@
     });
   }
 
-  function negamax(game, depth, alpha, beta, colorSign) {
-    if (depth === 0) {
-      return colorSign * evaluate(game);
+  var MATE = 1000000;
+
+  // Quiescence search: at the leaves, keep resolving captures (and check
+  // evasions) so the static eval isn't taken in the middle of a trade. This
+  // removes most horizon blunders and makes the higher levels genuinely strong.
+  function quiescence(game, alpha, beta, colorSign, qdepth) {
+    var inCheck = game.inCheck();
+    var standPat = colorSign * evaluate(game);
+    if (!inCheck) {
+      if (standPat >= beta) return beta;
+      if (standPat > alpha) alpha = standPat;
+    }
+    if (qdepth <= 0) return inCheck ? standPat : alpha;
+
+    var all = game.moves();
+    if (all.length === 0) return inCheck ? -MATE : 0; // mate / stalemate
+    // When in check, consider all evasions; otherwise only captures/promotions.
+    var moves = inCheck ? all : all.filter(function (m) { return m.captured || m.promotion; });
+    if (moves.length === 0) return alpha; // quiet position
+    orderMoves(moves);
+
+    for (var i = 0; i < moves.length; i++) {
+      game._makeMoveInternal(moves[i]);
+      var val = -quiescence(game, -beta, -alpha, -colorSign, qdepth - 1);
+      game._undoMoveInternal();
+      if (val >= beta) return beta;
+      if (val > alpha) alpha = val;
+    }
+    return alpha;
+  }
+
+  function negamax(game, depth, alpha, beta, colorSign, useQ) {
+    if (depth <= 0) {
+      return useQ ? quiescence(game, alpha, beta, colorSign, 4) : colorSign * evaluate(game);
     }
     var moves = game.moves();
     if (moves.length === 0) {
-      if (game.inCheck()) return -1000000 + (10 - depth); // prefer faster mates
+      if (game.inCheck()) return -MATE + (10 - depth); // prefer faster mates
       return 0; // stalemate
     }
     orderMoves(moves);
     var best = -Infinity;
     for (var i = 0; i < moves.length; i++) {
       game._makeMoveInternal(moves[i]);
-      var val = -negamax(game, depth - 1, -beta, -alpha, -colorSign);
+      var val = -negamax(game, depth - 1, -beta, -alpha, -colorSign, useQ);
       game._undoMoveInternal();
       if (val > best) best = val;
       if (val > alpha) alpha = val;
@@ -129,48 +160,95 @@
     return best;
   }
 
-  // Return the best move (raw move object) and its score for the side to move.
-  function bestMove(game, depth) {
-    var moves = game.moves();
-    if (moves.length === 0) return null;
-    orderMoves(moves);
+  // Iterative-deepening root search with an optional soft time budget.
+  // opts: { maxDepth, timeMs, quiescence }
+  // Returns { move, score, scored } where scored has an exact value per root move
+  // (the root window is never narrowed by beta, so values are comparable).
+  function searchBest(game, opts) {
+    opts = opts || {};
+    var maxDepth = opts.maxDepth || 3;
+    var timeMs = opts.timeMs || 0;
+    var useQ = opts.quiescence !== false;
+    var now = (typeof performance !== 'undefined' && performance.now) ?
+      function () { return performance.now(); } : function () { return Date.now(); };
+    var deadline = timeMs ? now() + timeMs : Infinity;
+
+    var rootMoves = game.moves();
+    if (rootMoves.length === 0) return null;
+    orderMoves(rootMoves);
     var colorSign = game.turn === Chess.WHITE ? 1 : -1;
-    var best = null, bestVal = -Infinity, alpha = -Infinity, beta = Infinity;
-    var scored = [];
-    for (var i = 0; i < moves.length; i++) {
-      game._makeMoveInternal(moves[i]);
-      var val = -negamax(game, depth - 1, -beta, -alpha, -colorSign);
-      game._undoMoveInternal();
-      scored.push({ move: moves[i], val: val });
-      if (val > bestVal) { bestVal = val; best = moves[i]; }
-      if (val > alpha) alpha = val;
+
+    var bestMoveSoFar = rootMoves[0];
+    var bestScoreSoFar = 0;
+    var bestScored = rootMoves.map(function (m) { return { move: m, val: 0 }; });
+
+    for (var d = 1; d <= maxDepth; d++) {
+      var alpha = -Infinity, beta = Infinity;
+      var localBest = null, localBestVal = -Infinity, scored = [];
+      var aborted = false;
+      for (var i = 0; i < rootMoves.length; i++) {
+        game._makeMoveInternal(rootMoves[i]);
+        var val = -negamax(game, d - 1, -beta, -alpha, -colorSign, useQ);
+        game._undoMoveInternal();
+        scored.push({ move: rootMoves[i], val: val });
+        if (val > localBestVal) { localBestVal = val; localBest = rootMoves[i]; }
+        if (val > alpha) alpha = val;
+        if (now() > deadline) { aborted = true; break; }
+      }
+      // Commit a depth only if it completed (so partial searches don't mislead).
+      if (!aborted && localBest) {
+        bestMoveSoFar = localBest;
+        bestScoreSoFar = localBestVal;
+        bestScored = scored;
+        // Put the best move first to improve next-depth ordering.
+        rootMoves.sort(function (a, b) { return (b === localBest ? 1 : 0) - (a === localBest ? 1 : 0); });
+      } else if (aborted && localBest && scored.length === rootMoves.length) {
+        bestMoveSoFar = localBest; bestScoreSoFar = localBestVal; bestScored = scored;
+      }
+      if (aborted) break;
+      if (Math.abs(bestScoreSoFar) > MATE - 1000) break; // forced mate found
     }
-    return { move: best, score: bestVal, scored: scored };
+    return { move: bestMoveSoFar, score: bestScoreSoFar, scored: bestScored };
   }
 
-  // Choose a move at a given difficulty.
-  //   level: 'beginner' | 'intermediate' | 'expert' | numeric depth
-  // Beginner/intermediate bots sometimes pick a sub-optimal move on purpose.
-  function chooseMove(game, level) {
-    var config = {
-      beginner: { depth: 2, blunder: 0.35, topN: 4 },
-      intermediate: { depth: 3, blunder: 0.12, topN: 2 },
-      expert: { depth: 4, blunder: 0.0, topN: 1 }
-    };
-    var cfg = typeof level === 'object' ? level :
-      (config[level] || config.intermediate);
+  // Backward-compatible fixed-depth search (used by hints and game feedback).
+  function bestMove(game, depth) {
+    return searchBest(game, { maxDepth: depth || 3, timeMs: 0, quiescence: true });
+  }
 
-    var result = bestMove(game, cfg.depth);
+  // Strength ladder, 1 (very weak) … 8 (strongest). Named levels map onto it.
+  var LEVELS = {
+    1: { maxDepth: 1, timeMs: 0, quiescence: false, blunder: 0.55, topN: 6 },
+    2: { maxDepth: 2, timeMs: 0, quiescence: false, blunder: 0.40, topN: 5 },
+    3: { maxDepth: 2, timeMs: 0, quiescence: true, blunder: 0.25, topN: 4 },
+    4: { maxDepth: 3, timeMs: 0, quiescence: true, blunder: 0.15, topN: 3 },
+    5: { maxDepth: 3, timeMs: 900, quiescence: true, blunder: 0.08, topN: 2 },
+    6: { maxDepth: 4, timeMs: 1200, quiescence: true, blunder: 0.04, topN: 2 },
+    7: { maxDepth: 5, timeMs: 1500, quiescence: true, blunder: 0.0, topN: 1 },
+    8: { maxDepth: 6, timeMs: 2000, quiescence: true, blunder: 0.0, topN: 1 }
+  };
+  var NAMED = { beginner: 2, intermediate: 4, expert: 6 };
+
+  function levelConfig(level) {
+    if (typeof level === 'object' && level) return level;
+    var n = typeof level === 'number' ? level : (NAMED[level] || 4);
+    n = Math.max(1, Math.min(8, Math.round(n)));
+    return LEVELS[n];
+  }
+
+  // Choose a move at a given difficulty (number 1-8, named level, or config).
+  function chooseMove(game, level) {
+    var cfg = levelConfig(level);
+    var result = searchBest(game, cfg);
     if (!result || !result.move) return null;
 
-    // Sort candidate moves by score (best first).
-    var scored = result.scored.sort(function (a, b) { return b.val - a.val; });
-
-    // With some probability, a weaker bot plays one of the next-best moves.
+    var scored = result.scored.slice().sort(function (a, b) { return b.val - a.val; });
+    // Weaker levels sometimes play a slightly sub-optimal (but not losing) move.
     if (cfg.blunder > 0 && Math.random() < cfg.blunder && scored.length > 1) {
       var n = Math.min(cfg.topN, scored.length);
       var pick = 1 + Math.floor(Math.random() * (n - 1));
-      return scored[pick].move;
+      // Avoid throwing away large amounts of material even when "blundering".
+      if (scored[0].val - scored[pick].val < 350) return scored[pick].move;
     }
     return result.move;
   }
@@ -226,11 +304,26 @@
     return names[p.toLowerCase()] || 'piece';
   }
 
+  // Human-friendly metadata for the difficulty selector (level 1-8).
+  var LEVEL_META = [
+    { level: 1, name: 'Level 1', blurb: 'Beginner — makes lots of mistakes', elo: '~400' },
+    { level: 2, name: 'Level 2', blurb: 'Casual — basic captures', elo: '~600' },
+    { level: 3, name: 'Level 3', blurb: 'Improving — spots simple tactics', elo: '~800' },
+    { level: 4, name: 'Level 4', blurb: 'Club novice — solid moves', elo: '~1000' },
+    { level: 5, name: 'Level 5', blurb: 'Club player — few blunders', elo: '~1200' },
+    { level: 6, name: 'Level 6', blurb: 'Strong club — calculates ahead', elo: '~1400' },
+    { level: 7, name: 'Level 7', blurb: 'Tough — searches deep', elo: '~1600' },
+    { level: 8, name: 'Level 8', blurb: 'Hardest — full strength', elo: '~1800' }
+  ];
+
   global.ChessAI = {
     chooseMove: chooseMove,
     bestMove: bestMove,
+    searchBest: searchBest,
     getHint: getHint,
     evaluate: evaluate,
-    pieceName: pieceName
+    pieceName: pieceName,
+    levelConfig: levelConfig,
+    LEVEL_META: LEVEL_META
   };
 })(typeof window !== 'undefined' ? window : this);

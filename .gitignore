@@ -12,3 +12,6 @@ Thumbs.db
 
 # Claude Code local tooling
 .claude/
+
+# Audio / media
+*.ogg
